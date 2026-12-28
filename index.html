@@ -259,6 +259,18 @@ dialog::backdrop { background: rgba(20, 12, 6, .45); }
 .fill-btn:hover { border-color: var(--orange); background: var(--orange-soft); }
 .modal-text { grid-column: 1 / -1; margin: 0; }
 .head-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+/* Roster filters */
+.filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 12px; margin-bottom: 14px; padding: 12px 14px; background: var(--surface); border-radius: 8px; }
+.flt { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.flt > span { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+.flt input, .flt select { background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; font: inherit; font-size: 14px; min-width: 0; }
+.flt select { max-width: 190px; }
+.flt.flt-q { flex: 1 1 200px; }
+.flt.flt-q input { width: 100%; }
+.flt.on input, .flt.on select { border-color: var(--orange); box-shadow: 0 0 0 1px var(--orange); }
+.flt-meta { display: flex; align-items: center; gap: 10px; min-height: 34px; font-size: 13px; }
+.flt-meta[hidden] { display: none; }
+@media (max-width: 520px) { .flt:not(.flt-q) { flex: 1 1 calc(50% - 6px); } .flt select { max-width: none; width: 100%; } }
 .ro-group { grid-column: 1 / -1; }
 .ro-group h4 { font-size: 16px; text-transform: uppercase; letter-spacing: .05em; color: var(--orange-ink); margin: 4px 0 6px; }
 .ro-group h4 small { color: var(--muted); font-weight: 500; }
@@ -552,7 +564,7 @@ footer { color: var(--muted); font-size: 13px; padding-block: 0 32px; }
     {
       key: 'numbers', route: 'roster', title: 'Roster', nav: 'Roster', noun: 'player',
       blurb: 'The roster by jersey number. Everyone on the depth chart shows up here automatically; add a player here for details like height, weight, and hometown, or for anyone not on the depth chart.',
-      rows: rosterRows,
+      rows: rosterRows, filters: true,
       fields: [
         { k: 'number', label: 'Jersey #', type: 'number', min: 0, max: 99, req: true },
         { k: 'player', label: 'Player', type: 'text', req: true, list: () => rosterPickList(), placeholder: 'Start typing a name' },
@@ -835,7 +847,12 @@ footer { color: var(--muted); font-size: 13px; padding-block: 0 32px; }
     if (!currentSeason()) { view.innerHTML = renderNoSeason(); return; }
     if (boxRouteId()) view.innerHTML = renderBox(boxRouteId());
     else if (route === 'overview') view.innerHTML = renderOverview();
-    else view.innerHTML = renderSection(BY_ROUTE[route]);
+    else {
+      const fk = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.flt : null;
+      view.innerHTML = renderSection(BY_ROUTE[route]);
+      const back = fk && view.querySelector(`[data-flt="${fk}"]`);
+      if (back) { back.focus(); if (back.tagName === 'INPUT') { const L = back.value.length; try { back.setSelectionRange(L, L); } catch (e) {} } }
+    }
     const s = currentSeason();
     $('#footer').textContent = s ? `${s.year || s.id} Season${s.headCoach ? ' · Head Coach ' + s.headCoach : ''}${s.conference ? ' · ' + s.conference : ''}` : '';
   }
@@ -864,6 +881,73 @@ footer { color: var(--muted); font-size: 13px; padding-block: 0 32px; }
     return `<div class="table-wrap"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
   }
 
+  /* Roster filters: one control for each column worth filtering (Player search, Pos, Class, HS Stars, Home State).
+     Kept in memory for this visit; changing a filter redraws only the table, so typing in the search box keeps focus. */
+  const POS_GROUPS = [
+    ['Quarterbacks', ['QB']], ['Running Backs', ['RB', 'FB']], ['Wide Receivers', ['WR', 'WR (X)', 'WR (Z)', 'WR (SLOT)']], ['Tight Ends', ['TE']],
+    ['Offensive Line', ['LT', 'LG', 'C', 'RG', 'RT', 'OL']], ['Defensive Line', ['END', 'EDGE', 'DE', 'NT', 'DT', 'DL']],
+    ['Linebackers', ['WILL', 'MIKE', 'SAM', 'LB', 'MLB', 'WLB', 'SLB']], ['Defensive Backs', ['CB', 'CB (B)', 'CB (F)', 'NB', 'STAR', 'BS', 'S', 'FS', 'SS']],
+    ['Specialists', ['K', 'P', 'LS', 'H', 'KR', 'PR']]
+  ];
+  const STATE_NAMES = { AL: 'Alabama', ALA: 'Alabama', AK: 'Alaska', AZ: 'Arizona', ARIZ: 'Arizona', AR: 'Arkansas', ARK: 'Arkansas', CA: 'California', CALIF: 'California', CO: 'Colorado', COLO: 'Colorado', CT: 'Connecticut', CONN: 'Connecticut', DE: 'Delaware', DEL: 'Delaware', DC: 'D.C.', 'D.C': 'D.C.', FL: 'Florida', FLA: 'Florida', GA: 'Georgia', HI: 'Hawaii', ID: 'Idaho', IL: 'Illinois', ILL: 'Illinois', IN: 'Indiana', IND: 'Indiana', IA: 'Iowa', KS: 'Kansas', KAN: 'Kansas', KANS: 'Kansas', KY: 'Kentucky', LA: 'Louisiana', ME: 'Maine', MD: 'Maryland', MA: 'Massachusetts', MASS: 'Massachusetts', MI: 'Michigan', MICH: 'Michigan', MN: 'Minnesota', MINN: 'Minnesota', MS: 'Mississippi', MISS: 'Mississippi', MO: 'Missouri', MT: 'Montana', MONT: 'Montana', NE: 'Nebraska', NEB: 'Nebraska', NV: 'Nevada', NEV: 'Nevada', NH: 'New Hampshire', 'N.H': 'New Hampshire', NJ: 'New Jersey', 'N.J': 'New Jersey', NM: 'New Mexico', 'N.M': 'New Mexico', NY: 'New York', 'N.Y': 'New York', NC: 'North Carolina', 'N.C': 'North Carolina', ND: 'North Dakota', 'N.D': 'North Dakota', OH: 'Ohio', OK: 'Oklahoma', OKLA: 'Oklahoma', OR: 'Oregon', ORE: 'Oregon', PA: 'Pennsylvania', RI: 'Rhode Island', 'R.I': 'Rhode Island', SC: 'South Carolina', 'S.C': 'South Carolina', SD: 'South Dakota', 'S.D': 'South Dakota', TN: 'Tennessee', TENN: 'Tennessee', TX: 'Texas', TEX: 'Texas', UT: 'Utah', VT: 'Vermont', VA: 'Virginia', WA: 'Washington', WASH: 'Washington', WV: 'West Virginia', 'W.VA': 'West Virginia', WI: 'Wisconsin', WIS: 'Wisconsin', WY: 'Wyoming', WYO: 'Wyoming' };
+  const rosterFilter = { q: '', pos: '', cls: '', stars: '', st: '' };
+  const rosterFiltered = () => Object.values(rosterFilter).some((v) => v !== '');
+  const posList = (r) => String(r.position || '').split('/').map((p) => p.trim().toUpperCase()).filter(Boolean);
+  function homeState(r) {
+    const m = String(r.hometown || '').match(/,\s*([^,]+?)\s*$/);
+    if (!m) return '';
+    const raw = m[1], k = raw.toUpperCase().replace(/\.$/, '');
+    return STATE_NAMES[k] || raw.replace(/\.$/, '').replace(/^\w/, (c) => c.toUpperCase());
+  }
+  function rosterMatch(r) {
+    const f = rosterFilter;
+    if (f.q) {
+      const hay = [r.player, r.hometown, r.notes].join(' ').toLowerCase();
+      const hit = (w) => { const d = w.replace(/^#/, ''); return /^\d+$/.test(d) ? n(r.number) === Number(d) : hay.includes(w); };
+      if (!f.q.toLowerCase().split(/\s+/).filter(Boolean).every(hit)) return false;
+    }
+    if (f.pos) {
+      const ps = posList(r);
+      if (f.pos.startsWith('g:')) { const g = POS_GROUPS.find(([name]) => name === f.pos.slice(2)); if (!g || !ps.some((p) => g[1].includes(p))) return false; }
+      else if (!ps.includes(f.pos.slice(2))) return false;
+    }
+    if (f.cls && (f.cls === '-' ? !blank(r.classYear) : r.classYear !== f.cls)) return false;
+    if (f.stars && (f.stars === '-' ? !blank(r.hsStars) : String(r.hsStars ?? '') !== f.stars)) return false;
+    if (f.st && (f.st === '-' ? homeState(r) !== '' : homeState(r) !== f.st)) return false;
+    return true;
+  }
+  function rosterFilterBar(all, shown) {
+    const f = rosterFilter;
+    const opt = (v, label, cur) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(label)}</option>`;
+    const present = new Set(all.flatMap(posList));
+    const groups = POS_GROUPS.filter(([, ps]) => ps.some((p) => present.has(p)));
+    const singles = [...present].sort((a, b) => posIndex(a) - posIndex(b) || a.localeCompare(b));
+    const classes = CLASS_OPTS.filter((c) => c && all.some((r) => r.classYear === c));
+    const starVals = ['5', '4', '3', '2'].filter((s) => all.some((r) => String(r.hsStars ?? '') === s));
+    const states = [...new Set(all.map(homeState).filter(Boolean))].sort((a, b) => (b === 'Texas') - (a === 'Texas') || a.localeCompare(b));
+    const sel = (key, label, inner) => `<label class="flt${f[key] ? ' on' : ''}"><span>${label}</span><select data-flt="${key}">${inner}</select></label>`;
+    return `<div class="filters" role="search" aria-label="Filter the roster">
+      <label class="flt flt-q${f.q ? ' on' : ''}"><span>Player</span><input type="search" data-flt="q" value="${esc(f.q)}" placeholder="Name, number, or hometown" autocomplete="off"></label>
+      ${sel('pos', 'Pos', opt('', 'All Positions', f.pos) + (groups.length ? `<optgroup label="Position Groups">${groups.map(([name]) => opt('g:' + name, name, f.pos)).join('')}</optgroup>` : '') + (singles.length ? `<optgroup label="Positions">${singles.map((p) => opt('p:' + p, p, f.pos)).join('')}</optgroup>` : ''))}
+      ${sel('cls', 'Class', opt('', 'All Classes', f.cls) + classes.map((c) => opt(c, c, f.cls)).join('') + (all.some((r) => blank(r.classYear)) ? opt('-', 'No Class Listed', f.cls) : ''))}
+      ${sel('stars', 'HS Stars', opt('', 'All', f.stars) + starVals.map((s) => opt(s, s + '-Star', f.stars)).join('') + (all.some((r) => blank(r.hsStars)) ? opt('-', 'Unrated', f.stars) : ''))}
+      ${sel('st', 'Home State', opt('', 'All States', f.st) + states.map((s) => opt(s, s, f.st)).join('') + (all.some((r) => !homeState(r)) ? opt('-', 'Not Listed', f.st) : ''))}
+      <div class="flt-meta"${rosterFiltered() ? '' : ' hidden'}><span class="muted" id="flt-count">Showing <b>${shown.length}</b> of ${all.length}</span><button type="button" class="link-btn" data-act="clear-filters">Clear Filters</button></div>
+    </div>`;
+  }
+  function filterResultsHtml(sec, rows) {
+    return rows.length ? tableHtml(sec, rows) : `<div class="empty"><h3>No Players Match</h3><p>Try a different filter, or clear the filters to see the whole roster.</p></div>`;
+  }
+  function updateRosterResults() {
+    const box = document.getElementById('flt-results'), sec = BY_ROUTE[currentRoute()];
+    if (!box || !sec || !sec.filters) { render(); return; }
+    const all = [...sectionRows(sec)], shown = all.filter(rosterMatch).sort(sec.sort);
+    box.innerHTML = filterResultsHtml(sec, shown);
+    const meta = document.querySelector('.flt-meta');
+    if (meta) { meta.hidden = !rosterFiltered(); const c = meta.querySelector('#flt-count'); if (c) c.innerHTML = `Showing <b>${shown.length}</b> of ${all.length}`; }
+    document.querySelectorAll('[data-flt]').forEach((el) => el.closest('.flt').classList.toggle('on', !!rosterFilter[el.dataset.flt]));
+  }
+
   function renderSection(sec) {
     const rows = [...sectionRows(sec)];
     let html = sectionHead(sec);
@@ -871,6 +955,7 @@ footer { color: var(--muted); font-size: 13px; padding-block: 0 32px; }
     if (!rows.length && !sec.renderEmpty) return html + emptyState(sec);
     if (sec.render) return html + sec.render(sec, rows);
     if (sec.sort) rows.sort(sec.sort);
+    if (sec.filters) { const shown = rows.filter(rosterMatch); return html + rosterFilterBar(rows, shown) + `<div id="flt-results">${filterResultsHtml(sec, shown)}</div>`; }
     if (!sec.groupBy) return html + tableHtml(sec, rows);
     const groups = new Map();
     rows.forEach((r) => { const g = sec.groupBy(r); if (!groups.has(g)) groups.set(g, []); groups.get(g).push(r); });
@@ -1694,6 +1779,7 @@ footer { color: var(--muted); font-size: 13px; padding-block: 0 32px; }
     else if (act === 'stats-view') { statsView = el.dataset.view; try { localStorage.setItem('hs-stats-view', statsView); } catch (e) {} render(); }
     else if (act === 'games-view') { gamesView = el.dataset.view; try { localStorage.setItem('hs-games-view', gamesView); } catch (e) {} render(); }
     else if (act === 'edit-bracket') openBracketForm();
+    else if (act === 'clear-filters') { Object.keys(rosterFilter).forEach((k) => { rosterFilter[k] = ''; }); render(); }
     else if (act === 'depth-view') { depthView = el.dataset.view; try { localStorage.setItem('hs-depth-view', depthView); } catch (e) {} render(); }
     else if (act === 'def-front') { defFront = el.dataset.front; try { localStorage.setItem('hs-def-front', defFront); } catch (e) {} render(); }
     else if (act === 'stat-sort') { const c = el.dataset.cat, k = el.dataset.key; const cur = statSort[c] || { k: (STAT_CATS[c] || {}).def, dir: -1 }; statSort[c] = cur.k === k ? { k, dir: -cur.dir } : { k, dir: -1 }; render(); }
@@ -1722,6 +1808,7 @@ footer { color: var(--muted); font-size: 13px; padding-block: 0 32px; }
     render();
   });
   document.addEventListener('input', (ev) => {
+    if (ev.target.dataset && ev.target.dataset.flt) { rosterFilter[ev.target.dataset.flt] = ev.target.value.trim() === '' ? '' : (ev.target.dataset.flt === 'q' ? ev.target.value.trim() : ev.target.value); updateRosterResults(); return; }
     if (!modalCtx || !modalCtx.spec || !ev.target.closest || !ev.target.closest('#modal-fields')) return;
     if (ev.target.id === 'f-player') { if (PICK_FORMS.includes(modalCtx.spec.key)) fillFromRoster(ev.target.value); return; }
     if (ev.target.dataset) delete ev.target.dataset.auto;
