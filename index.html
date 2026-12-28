@@ -849,7 +849,7 @@ footer { color: var(--muted); font-size: 13px; padding-block: 0 32px; }
 
   function sectionHead(sec) {
     const y = seasonYear() + (sec.key === 'recruiting' ? 1 : 0);
-    return `<div class="section-head"><div><h2>${esc(y)} ${esc(sec.title)}</h2><p>${esc(sec.blurb)}</p></div>${state.isOwner ? `<div class="head-btns">${sec.key === 'numbers' ? '<button class="btn btn-secondary" data-act="rollover">Start Next Season\'s Roster</button>' : ''}${sec.key === 'departures' ? `<button class="btn btn-secondary" data-act="portal-sync">Send Portal Players to ${esc(y + 1)}</button>` : ''}${sec.key === 'stats' && statsView === 'awards' ? '<button class="btn btn-primary" data-act="add" data-sec="awards">+ Add Award</button>' : `<button class="btn btn-primary" data-act="add" data-sec="${sec.key}">+ Add ${esc(tcase(sec.noun))}</button>`}</div>` : ''}</div>`;
+    return `<div class="section-head"><div><h2>${esc(y)} ${esc(sec.title)}</h2><p>${esc(sec.blurb)}</p></div>${state.isOwner ? `<div class="head-btns">${sec.key === 'numbers' ? '<button class="btn btn-secondary" data-act="rollover">Start Next Season\'s Roster</button>' : ''}${sec.key === 'departures' ? `<button class="btn btn-secondary" data-act="portal-sync">Update ${esc(y + 1)} Roster</button>` : ''}${sec.key === 'stats' && statsView === 'awards' ? '<button class="btn btn-primary" data-act="add" data-sec="awards">+ Add Award</button>' : `<button class="btn btn-primary" data-act="add" data-sec="${sec.key}">+ Add ${esc(tcase(sec.noun))}</button>`}</div>` : ''}</div>`;
   }
 
   function emptyState(sec) {
@@ -1271,7 +1271,7 @@ footer { color: var(--muted); font-size: 13px; padding-block: 0 32px; }
         else await col.add({ ...data, createdAt: now, updatedAt: now });
         let extra = '';
         if (spec.key === 'recruiting') { try { extra = await recruitToRoster(data, now); } catch (e) { extra = ' (could not add him to the roster)'; } }
-        if (spec.key === 'departures' && data.outcome === 'Transfer Portal') { try { const r = await portalToNextSeason([data], now); extra = r.season ? ` and moved to the ${r.season} transfers` : ''; } catch (e) { extra = ' (could not update next season)'; } }
+        if (spec.key === 'departures' && NEXT_ROSTER_OUT.includes(data.outcome)) { try { const r = await portalToNextSeason([data], now); extra = !r.season ? '' : data.outcome === 'Transfer Portal' ? ` and moved to the ${r.season} transfers` : ` and taken off the ${r.season} roster`; } catch (e) { extra = ' (could not update next season)'; } }
         toast((row ? 'Saved' : `Added ${spec.noun}`) + extra);
       }
       closeModal();
@@ -1283,12 +1283,14 @@ footer { color: var(--muted); font-size: 13px; padding-block: 0 32px; }
     }
   }
   function stripId(r) { const { id, ...rest } = r; return rest; }
-  /* Portal players from After the Season carry into the next season: an Outgoing row on its Transfers tab
-     (school and status from the destination), and off its roster and depth chart. Skipped if that season doesn't exist yet. */
+  /* Portal players and draft declarees from After the Season come off the next season's roster and depth chart.
+     Portal players also get an Outgoing row on its Transfers tab (school and status from the destination).
+     Skipped if that season doesn't exist yet. */
+  const NEXT_ROSTER_OUT = ['Transfer Portal', 'Declared for NFL Draft'];
   async function portalToNextSeason(rows, now) {
     const sid = String(seasonYear() + 1);
     if (!state.seasons.some((s) => s.id === sid)) return { season: null };
-    const list = rows.filter((r) => r.outcome === 'Transfer Portal' && !blank(r.player));
+    const list = rows.filter((r) => NEXT_ROSTER_OUT.includes(r.outcome) && !blank(r.player));
     const tcol = state.db.collection(`seasons/${sid}/transfers`), ncol = state.db.collection(`seasons/${sid}/numbers`), dcol = state.db.collection(`seasons/${sid}/depth`);
     const [ts, ns, ds] = await Promise.all([tcol.get(), ncol.get(), dcol.get()]);
     const docsOf = (snap) => snap.docs.map((d) => ({ id: d.id, ...(d.data() || {}) }));
@@ -1296,6 +1298,8 @@ footer { color: var(--muted); font-size: 13px; padding-block: 0 32px; }
     let added = 0, removed = 0;
     for (const r of list) {
       const k = pnameKey(r.player);
+      const offRoster = [...roster.filter((x) => pnameKey(x.player) === k).map((x) => ncol.doc(x.id)), ...depth.filter((x) => pnameKey(x.player) === k).map((x) => dcol.doc(x.id))];
+      if (r.outcome !== 'Transfer Portal') { for (const d of offRoster) { await writeWithRetry(() => d.delete()); removed++; } continue; }
       const ex = trs.find((t) => (t.direction || 'Incoming') === 'Outgoing' && pnameKey(t.player) === k);
       const school = blank(r.destination) ? null : r.destination;
       if (!ex) {
@@ -1305,17 +1309,19 @@ footer { color: var(--muted); font-size: 13px; padding-block: 0 32px; }
         const { id, ...rest } = ex;
         await writeWithRetry(() => tcol.doc(id).set({ ...rest, school, status: ['Entered Portal', '', null, undefined].includes(rest.status) ? 'Committed' : rest.status, updatedAt: now }));
       }
-      for (const d of [...roster.filter((x) => pnameKey(x.player) === k).map((x) => ncol.doc(x.id)), ...depth.filter((x) => pnameKey(x.player) === k).map((x) => dcol.doc(x.id))]) { await writeWithRetry(() => d.delete()); removed++; }
+      for (const d of offRoster) { await writeWithRetry(() => d.delete()); removed++; }
     }
-    return { season: sid, count: list.length, added, removed };
+    const portal = list.filter((r) => r.outcome === 'Transfer Portal').length;
+    return { season: sid, count: list.length, portal, draft: list.length - portal, added, removed };
   }
   async function syncPortal() {
-    const rows = state.data.departures.filter((r) => r.outcome === 'Transfer Portal');
+    const rows = state.data.departures.filter((r) => NEXT_ROSTER_OUT.includes(r.outcome));
     const next = seasonYear() + 1;
-    if (!rows.length) { toast('No players are listed under Transfer Portal'); return; }
+    if (!rows.length) { toast('No players are listed under Transfer Portal or Declared for NFL Draft'); return; }
+    const pl = (c, w) => `${c} ${w}${c === 1 ? '' : 's'}`;
     try {
       const r = await portalToNextSeason(rows, new Date().toISOString());
-      toast(r.season ? `${r.count} portal player${r.count === 1 ? '' : 's'} sent to ${r.season}: ${r.added} new transfer${r.added === 1 ? '' : 's'}, ${r.removed} roster/depth spot${r.removed === 1 ? '' : 's'} cleared` : `Start the ${next} roster first, then send portal players over`);
+      toast(r.season ? `${r.season} roster updated: ${pl(r.portal, 'portal player')} and ${pl(r.draft, 'draft declaree')} checked, ${pl(r.added, 'new transfer')}, ${pl(r.removed, 'roster/depth spot')} cleared` : `Start the ${next} roster first, then update it`);
     } catch (e) { toast(writeErrorText(e)); }
   }
   /* A new or edited recruit is copied onto the roster of the season he enrolls in (his Class of year) as a freshman.
